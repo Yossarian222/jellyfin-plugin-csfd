@@ -97,3 +97,17 @@ Nasflix číta z Jellyfin API `ProviderIds.Csfd` (odkaz/ID), `CommunityRating ×
 
 GitHub Actions: push = test + build. Nové vydanie: **Actions → build → Run workflow**, zadaj verziu (napr. `1.0.1`) → vytvorí sa release, tag a aktualizuje `manifest.json`. Jellyfin potom ponúkne update v katalógu.
 Lokálne: `dotnet test Jellyfin.Plugin.Csfd.Tests && dotnet publish Jellyfin.Plugin.Csfd -c Release`.
+
+## Wholphinix vzhľad v Jellyfin webe
+
+Plugin servuje skript `/Csfd/Web/wholphinix.js`: tmavá téma s ČSFD červenou, ČSFD % (a poradie v rebríčku) na kartách, v detaile ČSFD hodnotenie, réžia, herci a zaujímavosti, na domovskej stránke riadky **TV tipy dňa**, **Chcem vidieť** a **Rebríčky ČSFD**, deň a dátum nad hodinami. Platí pre všetkých klientov s Jellyfin webom (Jellyfin Media Player, prehliadač, oficiálna appka v mobile a tablete). Natívne appky (Wholphinix, Findroid, Swiftfin) sa nemenia.
+
+Zapnutie (raz na serveri):
+1. Dashboard → Plugins → Catalog → nainštaluj **JavaScript Injector** (vyžaduje aj **File Transformation**, nainštaluje sa s ním), reštart Jellyfinu.
+2. Dashboard → Plugins → JavaScript Injector → **Add Script**, názov `Wholphinix`, zapnuté, obsah:
+   ```js
+   (function(){var s=document.createElement('script');s.src='/Csfd/Web/wholphinix.js';document.head.appendChild(s);})();
+   ```
+3. Uložiť, v klientovi obnoviť stránku (v JMP Ctrl+R / reštart).
+
+Na jednom zariadení sa dá vypnúť v konzole prehliadača: `localStorage.setItem('wholphinix-theme','off')`.

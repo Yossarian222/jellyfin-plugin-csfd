@@ -24,6 +24,8 @@
     <EmbeddedResource Include="Configuration\configPage.html" />
     <None Remove="Seasonal\seasonal.json" />
     <EmbeddedResource Include="Seasonal\seasonal.json" />
+    <None Remove="Web\wholphinix.js" />
+    <EmbeddedResource Include="Web\wholphinix.js" />
   </ItemGroup>
 
   <ItemGroup>
