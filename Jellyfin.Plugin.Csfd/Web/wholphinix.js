@@ -55,19 +55,21 @@ html.wholphinix, html.wholphinix body, .wholphinix .backgroundContainer { backgr
   color: #ddd; line-height: 1.45; }
 .wx-trivia-title { margin: 1em 0 .2em; font-weight: 600; color: #fff; }
 
-.wx-section { margin: 1.2em 0 .6em; }
-.wx-section h2 { margin: 0 0 .5em 3.3%; font-size: 1.35em; }
-.wx-row { display: flex; gap: 1em; overflow-x: auto; padding: .4em 3.3% 1.2em; scrollbar-width: thin; }
-.wx-card { flex: 0 0 auto; width: 9.5em; text-decoration: none; color: #ddd; cursor: pointer; }
-.wx-card .wx-poster { position: relative; aspect-ratio: 2/3; border-radius: 12px; background: #1a1a1d center/cover no-repeat;
+.wx-section { margin: 0 0 1.4em; }
+.wx-section .sectionTitle { margin-bottom: .4em; }
+.wx-row { display: flex; gap: 1.1em; overflow-x: auto; overflow-y: hidden; padding-top: .6em; padding-bottom: 1em; scrollbar-width: thin; }
+.wx-card { display: block; flex: 0 0 auto; width: clamp(8.5em, 8.6vw, 15em); text-decoration: none; color: #ddd; cursor: pointer; }
+/* padding-top miesto aspect-ratio: JMP beží na starom QtWebEngine (Chromium 87), aspect-ratio nepozná */
+.wx-card .wx-poster { position: relative; height: 0; padding-top: 150%; border-radius: 12px; background: #1a1a1d center/cover no-repeat;
   transition: transform .15s ease, box-shadow .15s ease; }
 .wx-card:hover .wx-poster, .wx-card:focus .wx-poster { transform: scale(1.04); box-shadow: 0 6px 22px #000c, 0 0 0 2px #fff; }
 .wx-card.wx-missing .wx-poster { box-shadow: 0 0 0 3px ${RED}; }
 .wx-card .wx-title { margin-top: .45em; font-size: .9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wx-card .wx-sub { font-size: .78em; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.wx-date { position: fixed; top: .35em; right: 1.2em; z-index: 1001; text-align: right; color: #ddd; pointer-events: none;
-  font: 500 .8em/1.2 system-ui, sans-serif; text-shadow: 0 1px 3px #000; }
+.wx-date { text-align: right; color: #ddd; pointer-events: none; margin: 0 .9em 0 .6em; white-space: nowrap; align-self: center;
+  font: 500 .8em/1.2 system-ui, sans-serif; }
+.wx-date.wx-floating { position: fixed; top: .35em; right: 1.2em; z-index: 1001; text-shadow: 0 1px 3px #000; }
 .wx-date b { display: block; font-size: 1.45em; font-weight: 600; color: #fff; }
 @media (max-width: 760px) { .wx-date { display: none; } .wx-card { width: 7.2em; } .wx-section h2 { font-size: 1.15em; } }
 .wholphinix .videoPlayerContainer ~ .wx-date, .wholphinix.wx-playing .wx-date { display: none; }
@@ -216,7 +218,7 @@ html.wholphinix, html.wholphinix body, .wholphinix .backgroundContainer { backgr
 
     function section(id, title, cards) {
         if (!cards.length) return '';
-        return `<div class="wx-section" data-wx-section="${id}"><h2 class="sectionTitle">${esc(title)}</h2><div class="wx-row">${cards.join('')}</div></div>`;
+        return `<div class="wx-section verticalSection" data-wx-section="${id}"><h2 class="sectionTitle sectionTitle-cards padded-left">${esc(title)}</h2><div class="wx-row padded-left padded-right">${cards.join('')}</div></div>`;
     }
 
     async function topRanked() {
@@ -227,7 +229,8 @@ html.wholphinix, html.wholphinix body, .wholphinix .backgroundContainer { backgr
             .filter((x) => x.rank)
             .sort((a, b) => a.rank - b.rank)
             .slice(0, 25)
-            .map(({ item, rank }) => ({ ItemId: item.Id, Title: item.Name, Year: item.ProductionYear, RatingPercent: percent(item), rank }));
+            .map(({ item, rank }) => ({ ItemId: item.Id, Title: item.Name, Year: item.ProductionYear, RatingPercent: percent(item), rank,
+                kind: item.Type === 'Series' ? 'seriál' : 'film' }));
     }
 
     let homeBuilding = false;
@@ -245,7 +248,7 @@ html.wholphinix, html.wholphinix body, .wholphinix .backgroundContainer { backgr
             const html =
                 section('tips', 'TV tipy dňa', tips.map((t) => cardHtml(t, [t.Time, t.Channel].filter(Boolean).join(' · ')))) +
                 section('wish', 'Chcem vidieť', wish.map((t) => cardHtml(t, ''))) +
-                section('top', 'Rebríčky ČSFD', top.map((t) => cardHtml(t, `${t.rank}. miesto`)));
+                section('top', 'Rebríčky ČSFD', top.map((t) => cardHtml(t, `${t.rank}. ${t.kind}`)));
             container.insertAdjacentHTML('afterbegin', html);
         } catch (e) {
             console.warn('[wholphinix] home', e);
@@ -257,8 +260,18 @@ html.wholphinix, html.wholphinix body, .wholphinix .backgroundContainer { backgr
     // ---------------------------------------------------------------- deň a dátum nad hodinami
     const dateBox = document.createElement('div');
     dateBox.className = 'wx-date';
-    document.body.appendChild(dateBox);
+    function placeClock() {
+        // V hlavičke vedľa ikon (nič neprekrýva); bez hlavičky plávajúce vpravo hore
+        const header = document.querySelector('.skinHeader .headerRight');
+        if (header) {
+            if (dateBox.parentNode !== header) { dateBox.classList.remove('wx-floating'); header.insertBefore(dateBox, header.firstChild); }
+        } else if (!dateBox.parentNode) {
+            dateBox.classList.add('wx-floating');
+            document.body.appendChild(dateBox);
+        }
+    }
     function tickClock() {
+        placeClock();
         const now = new Date();
         const day = now.toLocaleDateString('sk-SK', { weekday: 'long' });
         const date = now.toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric', year: 'numeric' });
@@ -274,6 +287,7 @@ html.wholphinix, html.wholphinix body, .wholphinix .backgroundContainer { backgr
     function run() {
         scheduled = false;
         if (!ready()) return;
+        placeClock();
         scanCards(document);
         decorateDetail();
         decorateHome();
