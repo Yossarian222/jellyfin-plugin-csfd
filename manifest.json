@@ -8,6 +8,14 @@
     "category": "Metadata",
     "versions": [
       {
+        "version": "1.15.0.0",
+        "changelog": "ČSFD galéria s menami ľudí na fotkách (#4)\n\n* ČSFD galéria s menami ľudí na fotkách (/Csfd/Gallery/{id})\n\nNový CsfdGalleryClient číta csfd.sk/film/{id}/galeria/ rovnako ako\nzaujímavosti: poctivé bot UA, 1 s medzi požiadavkami, disková cache 30 dní.\nVracia adresu obrázka, druh (Z filmu, Z nakrúcania…), ľudí z popisu a copyright.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Galéria: oprava stránkovania a druhu fotky, stará cache pri výpadku, strop pamäte, len obrázky z pmgstatic\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Ash <4116048+Yossarian222@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/Yossarian222/jellyfin-plugin-csfd/releases/download/v1.15.0/csfd_1.15.0.0.zip",
+        "checksum": "a23f2ccd28b61af0ace4457f94f95608",
+        "timestamp": "2026-12-12T16:03:34Z"
+      },
+      {
         "version": "1.14.1.0",
         "changelog": "Web vzhľad: oprava riadkov TV tipy / Chcem vidieť / Rebríčky v Jellyfin Media Playeri, hodiny v hlavičke.",
         "targetAbi": "12.0.0.0",
