@@ -19,6 +19,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<CsfdRankingsClient>();
         serviceCollection.AddSingleton<CsfdAccountClient>();
         serviceCollection.AddSingleton<CsfdTriviaClient>();
+        serviceCollection.AddSingleton<CsfdGalleryClient>();
         serviceCollection.AddSingleton<CsfdWatchlistClient>();
         serviceCollection.AddSingleton<CsfdSeasonalClient>();
         serviceCollection.AddSingleton<CsfdImdbClient>();

@@ -93,6 +93,7 @@ public class CsfdTvController : ControllerBase
     private readonly CsfdWatchlistClient _watchlist;
     private readonly CsfdSeasonalClient _seasonal;
     private readonly CsfdImdbClient _imdb;
+    private readonly CsfdGalleryClient _gallery;
 
     public CsfdTvController(
         CsfdTvTipsClient tips,
@@ -105,8 +106,10 @@ public class CsfdTvController : ControllerBase
         CsfdTriviaClient trivia,
         CsfdWatchlistClient watchlist,
         CsfdSeasonalClient seasonal,
-        CsfdImdbClient imdb)
+        CsfdImdbClient imdb,
+        CsfdGalleryClient gallery)
     {
+        _gallery = gallery;
         _imdb = imdb;
         _seasonal = seasonal;
         _watchlist = watchlist;
@@ -193,6 +196,18 @@ public class CsfdTvController : ControllerBase
 
         var items = await _trivia.GetTriviaAsync(csfdId, cancellationToken).ConfigureAwait(false);
         return Ok(items.Take(Math.Clamp(limit, 1, 50)).ToList());
+    }
+
+    /// <summary>Galéria filmu z ČSFD s menami ľudí na fotkách (prvých <paramref name="pages"/> strán, najviac 5).</summary>
+    [HttpGet("Gallery/{csfdId:int}")]
+    public async Task<ActionResult<IReadOnlyList<CsfdGalleryPhoto>>> Gallery([FromRoute] int csfdId, [FromQuery] int pages = 1, CancellationToken cancellationToken = default)
+    {
+        if (csfdId <= 0)
+        {
+            return BadRequest();
+        }
+
+        return Ok(await _gallery.GetGalleryAsync(csfdId, pages, cancellationToken).ConfigureAwait(false));
     }
 
     /// <summary>Poradie v ČSFD rebríčkoch najlepších filmov a seriálov: ČSFD ID → pozícia.</summary>
