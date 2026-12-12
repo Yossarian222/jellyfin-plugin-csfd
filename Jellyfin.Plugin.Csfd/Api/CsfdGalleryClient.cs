@@ -46,7 +46,16 @@ public sealed class CsfdGalleryClient
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromDays(30);
 
-    /// <summary>Strop strán galérie na jedno stiahnutie (ČSFD má cca 20 fotiek na stranu).</summary>
+    /// <summary>Galéria bez fotiek sa skúsi znova o týždeň (ako pri zaujímavostiach).</summary>
+    private static readonly TimeSpan EmptyCacheTtl = TimeSpan.FromDays(7);
+
+    /// <summary>Strop pamäťovej cache.</summary>
+    private const int MemoryLimit = 2000;
+
+    /// <summary>Jediný povolený zdroj obrázkov.</summary>
+    private const string ImageHost = "https://image.pmgstatic.com/";
+
+    /// <summary>Strop strán galérie na jedno stiahnutie (ČSFD má 10 fotiek na stranu).</summary>
     internal const int MaxPages = 5;
 
     private static readonly Lazy<HttpClient> SharedHttp = new(() => CsfdTvTipsClient.CreateHttpClient(asBot: true));
@@ -71,7 +80,7 @@ public sealed class CsfdGalleryClient
     public async Task<IReadOnlyList<CsfdGalleryPhoto>> GetGalleryAsync(int csfdId, int pages, CancellationToken cancellationToken)
     {
         pages = Math.Clamp(pages, 1, MaxPages);
-        if (Memory.TryGetValue((csfdId, pages), out var hit) && DateTime.UtcNow - hit.At < CacheTtl)
+        if (Memory.TryGetValue((csfdId, pages), out var hit) && Fresh(hit.At, hit.Photos))
         {
             return hit.Photos;
         }
@@ -80,20 +89,24 @@ public sealed class CsfdGalleryClient
         try
         {
             var cacheFile = CacheFile(csfdId, pages);
-            if (cacheFile is not null && File.Exists(cacheFile) && DateTime.UtcNow - File.GetLastWriteTimeUtc(cacheFile) < CacheTtl)
+            List<CsfdGalleryPhoto>? cached = null;
+            if (cacheFile is not null && File.Exists(cacheFile))
             {
+                var at = File.GetLastWriteTimeUtc(cacheFile);
                 try
                 {
-                    var cached = JsonSerializer.Deserialize<List<CsfdGalleryPhoto>>(await File.ReadAllTextAsync(cacheFile, cancellationToken).ConfigureAwait(false));
-                    if (cached is not null)
-                    {
-                        Memory[(csfdId, pages)] = (File.GetLastWriteTimeUtc(cacheFile), cached);
-                        return cached;
-                    }
+                    cached = JsonSerializer.Deserialize<List<CsfdGalleryPhoto>>(await File.ReadAllTextAsync(cacheFile, cancellationToken).ConfigureAwait(false));
                 }
                 catch (JsonException)
                 {
                     // Poškodený súbor = ako keby nebol.
+                    cached = null;
+                }
+
+                if (cached is not null && Fresh(at, cached))
+                {
+                    Remember(csfdId, pages, at, cached);
+                    return cached;
                 }
             }
 
@@ -104,19 +117,21 @@ public sealed class CsfdGalleryClient
                 var html = await GetPoliteAsync(path, cancellationToken).ConfigureAwait(false);
                 if (html is null)
                 {
-                    // Zlyhanie siete alebo Anubis: necacheujeme, nech sa to nabudúce skúsi znova.
-                    return photos;
+                    // Zlyhanie siete alebo Anubis: radšej stará galéria než neúplná; ďalší pokus o deň.
+                    var fallback = cached is { Count: > 0 } ? cached : photos;
+                    Remember(csfdId, pages, DateTime.UtcNow - CacheTtl + TimeSpan.FromDays(1), fallback);
+                    return fallback;
                 }
 
                 var found = ParseGallery(html);
                 photos.AddRange(found);
-                if (found.Count == 0 || !html.Contains($"page={page + 1}", StringComparison.Ordinal))
+                if (found.Count == 0 || !html.Contains("class=\"page-next\"", StringComparison.Ordinal))
                 {
                     break;
                 }
             }
 
-            Memory[(csfdId, pages)] = (DateTime.UtcNow, photos);
+            Remember(csfdId, pages, DateTime.UtcNow, photos);
             if (cacheFile is not null)
             {
                 var tmp = cacheFile + ".tmp";
@@ -137,12 +152,34 @@ public sealed class CsfdGalleryClient
         }
     }
 
+    private static bool Fresh(DateTime at, List<CsfdGalleryPhoto> photos)
+        => DateTime.UtcNow - at < (photos.Count > 0 ? CacheTtl : EmptyCacheTtl);
+
+    private static void Remember(int csfdId, int pages, DateTime at, List<CsfdGalleryPhoto> photos)
+    {
+        if (Memory.Count >= MemoryLimit)
+        {
+            Memory.Clear();
+        }
+
+        Memory[(csfdId, pages)] = (at, photos);
+    }
+
     /// <summary>Vytiahne fotky zo stránky galérie (obrázok, druh z alt textu, ľudia z popisu, copyright).</summary>
     internal static List<CsfdGalleryPhoto> ParseGallery(string html)
     {
         var photos = new List<CsfdGalleryPhoto>();
-        foreach (var block in html.Split("<div class=\"gallery-item\">", StringSplitOptions.None)[1..])
+        foreach (var item in html.Split("<div class=\"gallery-item\">", StringSplitOptions.None)[1..])
         {
+            // Položka končí popisom fotky; posledná by inak siahala až po pätu stránky.
+            var stop = item.IndexOf("</figcaption>", StringComparison.Ordinal);
+            var block = stop >= 0 ? item[..stop] + "</figcaption>" : item;
+            var figEnd = block.IndexOf("</figure>", StringComparison.Ordinal);
+            if (stop < 0 && figEnd >= 0)
+            {
+                block = block[..(figEnd + 9)];
+            }
+
             var img = ImgRx.Match(block);
             if (!img.Success)
             {
@@ -155,16 +192,17 @@ public sealed class CsfdGalleryClient
                 url = "https:" + url;
             }
 
+            if (!url.StartsWith(ImageHost, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             // Väčší náhľad: ČSFD ponúka rovnaký obrázok vo viacerých šírkach.
             url = SizeRx.Replace(url, "/cache/resized/w1326/");
 
-            // Alt: „Názov - Druh - Mená“. Druh je druhý úsek.
-            var alt = WebUtility.HtmlDecode(img.Groups[2].Value);
-            var parts = alt.Split(" - ");
             var photo = new CsfdGalleryPhoto
             {
                 Url = url,
-                Kind = parts.Length >= 2 ? parts[1].Trim() : string.Empty,
                 Copyright = WebUtility.HtmlDecode(CopyrightRx.Match(block).Groups[1].Value).Trim()
             };
 
@@ -178,6 +216,20 @@ public sealed class CsfdGalleryClient
                     photo.People.Add(new CsfdGalleryPerson { Id = int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), Name = WebUtility.HtmlDecode(m.Groups[2].Value).Trim() });
                 }
             }
+
+            // Alt: „Názov - Druh - Mená“; názov môže sám obsahovať „ - “, preto druh čítame odzadu.
+            var alt = WebUtility.HtmlDecode(img.Groups[2].Value).Trim();
+            if (photo.People.Count > 0)
+            {
+                var names = " - " + string.Join(", ", photo.People.ConvertAll(p => p.Name));
+                if (alt.EndsWith(names, StringComparison.Ordinal))
+                {
+                    alt = alt[..^names.Length];
+                }
+            }
+
+            var dash = alt.LastIndexOf(" - ", StringComparison.Ordinal);
+            photo.Kind = dash >= 0 ? alt[(dash + 3)..].Trim() : string.Empty;
 
             photos.Add(photo);
         }

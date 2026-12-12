@@ -44,6 +44,21 @@ public class CsfdGalleryTests
     }
 
     [Fact]
+    public void ParseGallery_KindWithDashInTitleAndForeignHostSkipped()
+    {
+        const string html = """
+            <div class="gallery-item"><figure><img src="//image.pmgstatic.com/cache/resized/w663/a.jpg" alt="Mission: Impossible - Dead Reckoning - Z filmu - Tom Cruise" /></figure>
+            <figcaption><a href="/tvorca/1-tom-cruise/prehlad/">Tom Cruise</a></figcaption></div>
+            <div class="gallery-item"><figure><img src="https://evil.example/b.jpg" alt="X - Z filmu" /></figure></div>
+            """;
+
+        var photos = CsfdGalleryClient.ParseGallery(html);
+
+        var photo = Assert.Single(photos);
+        Assert.Equal("Z filmu", photo.Kind);
+    }
+
+    [Fact]
     public void ParseGallery_EmptyWithoutGallery()
     {
         Assert.Empty(CsfdGalleryClient.ParseGallery("<html><body>nic</body></html>"));
