@@ -21,7 +21,11 @@
 
     // ---------------------------------------------------------------- téma
     const css = `
-html.wholphinix, html.wholphinix body, .wholphinix .backgroundContainer { background-color: #0b0b0d !important; }
+html.wholphinix:not(.transparentDocument), html.wholphinix:not(.transparentDocument) body,
+.wholphinix:not(.transparentDocument) .backgroundContainer:not(.backgroundContainer-transparent) { background-color: #0b0b0d !important; }
+/* Pri prehrávaní musí byť stránka priehľadná: JMP kreslí video (mpv) POD webovú vrstvu */
+html.wholphinix.transparentDocument, html.wholphinix.transparentDocument body,
+.wholphinix .backgroundContainer-transparent:not(.withBackdrop) { background: none !important; background-color: transparent !important; }
 .wholphinix { --wx-red: ${RED}; --wx-dark-red: ${DARK_RED}; }
 .wholphinix .skinHeader, .wholphinix .skinHeader.semiTransparent { background: linear-gradient(#0b0b0dee, #0b0b0d00) !important; backdrop-filter: none !important; }
 .wholphinix .mainDrawer { background: #111114 !important; }
