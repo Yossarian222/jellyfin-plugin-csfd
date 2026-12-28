@@ -123,14 +123,14 @@ public class CsfdTvController : ControllerBase
         _logger = logger;
     }
 
-    /// <summary>Moje hodnotenia z ČSFD profilu (nastavený v plugine): ČSFD ID → hviezdy (0 = odpad, 1–5).</summary>
+    /// <summary>Moje hodnotenia z ČSFD profilu (nastavený v plugine): ČSFD ID → hviezdy (0 = odpad, 0,5–5 po pol hviezdy).</summary>
     [HttpGet("MyRatings")]
-    public async Task<ActionResult<IReadOnlyDictionary<int, int>>> MyRatings(CancellationToken cancellationToken = default)
+    public async Task<ActionResult<IReadOnlyDictionary<int, double>>> MyRatings(CancellationToken cancellationToken = default)
         => Ok(await _account.GetMyRatingsAsync(cancellationToken).ConfigureAwait(false));
 
-    /// <summary>Ohodnotí film na ČSFD účtom z nastavení pluginu.</summary>
+    /// <summary>Ohodnotí film na ČSFD účtom z nastavení pluginu (stars = 0–5 po pol hviezdy, napr. 3.5).</summary>
     [HttpPost("MyRatings/{csfdId:int}")]
-    public async Task<ActionResult<object>> Rate([FromRoute] int csfdId, [FromQuery] int? stars, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<object>> Rate([FromRoute] int csfdId, [FromQuery] double? stars, CancellationToken cancellationToken = default)
     {
         if (CurrentUser() is not { } user)
         {
@@ -142,9 +142,9 @@ public class CsfdTvController : ControllerBase
             return Forbid();
         }
 
-        if (csfdId <= 0 || stars is not (>= 0 and <= 5))
+        if (csfdId <= 0 || stars is null || !CsfdAccountClient.IsValidStars(stars))
         {
-            return BadRequest(new { ok = false, message = "Neplatné ČSFD ID alebo počet hviezd (0–5)." });
+            return BadRequest(new { ok = false, message = "Neplatné ČSFD ID alebo počet hviezd (0–5 po pol hviezdy)." });
         }
 
         lock (RateLock)

@@ -106,12 +106,62 @@ public class CsfdTvTipsTests
             <tr><td class="name"><h3><a href="/film/1654643-stuart/prehlad/">Stuart</a></h3></td>
             <td class="star-rating-only"><span class="star-rating"><span class="stars trash"></span></span></td></tr>
             """;
-        var ratings = new Dictionary<int, int>();
+        var ratings = new Dictionary<int, double>();
 
         CsfdAccountClient.ParseRatingsInto(page, ratings);
 
         Assert.Equal(4, ratings[708117]);
         Assert.Equal(0, ratings[1654643]);
+    }
+
+    [Theory]
+    [InlineData("stars-4", 4.0)]
+    [InlineData("stars-3 stars-half", 3.5)]
+    [InlineData("stars-half stars-3", 3.5)]
+    [InlineData("stars-0 stars-half", 0.5)]
+    [InlineData("trash", 0.0)]
+    [InlineData("stars-0-withtrash", null)]
+    public void Account_ParsesHalfStars(string classes, double? expected)
+    {
+        var page = $"""
+            <tr><td class="name"><h3><a href="/film/300489-vlada/prehled/" class="film-title-name">Vláda</a></h3></td>
+            <td class="star-rating-only"><span class="star-rating"><span class="stars {classes}"><span class="star-half"></span></span></span></td></tr>
+            """;
+        var ratings = new Dictionary<int, double>();
+
+        CsfdAccountClient.ParseRatingsInto(page, ratings);
+
+        Assert.Equal(expected, ratings.TryGetValue(300489, out var stars) ? stars : null);
+    }
+
+    [Theory]
+    [InlineData(0.0, true, 0)]
+    [InlineData(0.5, true, 10)]
+    [InlineData(3.5, true, 70)]
+    [InlineData(5.0, true, 100)]
+    [InlineData(3.3, false, 70)]
+    [InlineData(5.5, false, 100)]
+    [InlineData(-1.0, false, 0)]
+    public void Account_ValidatesAndConvertsStars(double stars, bool valid, int rating100)
+    {
+        Assert.Equal(valid, CsfdAccountClient.IsValidStars(stars));
+        Assert.Equal(rating100, CsfdAccountClient.ToRating100(stars));
+    }
+
+    [Fact]
+    public void Account_WholeStarsStayIntegersInJson()
+        => Assert.Equal("""{"1":4,"2":3.5}""", System.Text.Json.JsonSerializer.Serialize(new Dictionary<int, double> { [1] = 4, [2] = 3.5 }));
+
+    [Fact]
+    public void Account_FindsHalfStarLink()
+    {
+        const string page = """
+            <span class="stars-rating"> <a class="star star-70 star-left" href="#close-dropdown" data-rating="70"></a>
+            <a class="star star-80 star-right" href="/film/1/?rating=80&amp;do=rate" data-rating="80"></a> </span>
+            """;
+
+        Assert.Equal("#close-dropdown", CsfdAccountClient.FindStarHref(page, 70));
+        Assert.Equal("/film/1/?rating=80&do=rate", CsfdAccountClient.FindStarHref(page, 80));
     }
 
     [Fact]
@@ -130,7 +180,7 @@ public class CsfdTvTipsTests
             <tr><td class="name"><h3><a href="/film/123-2001-vesmirna-odysea/prehlad/">2001</a></h3></td>
             <td class="star-rating-only"><span class="star-rating"><span class="stars stars-2"></span></span></td></tr>
             """;
-        var ratings = new Dictionary<int, int>();
+        var ratings = new Dictionary<int, double>();
 
         CsfdAccountClient.ParseRatingsInto(page, ratings);
 
@@ -174,6 +224,7 @@ public class CsfdTvTipsTests
     [InlineData(20, "ZwN")]
     [InlineData(40, "AQN")]
     [InlineData(60, "AwN")]
+    [InlineData(70, "AmN")]
     [InlineData(100, "ZGNj")]
     public void Account_EncodesRatingLikeCsfd(int rating100, string expected)
         => Assert.Equal(expected, CsfdAccountClient.EncodeValue(rating100));
