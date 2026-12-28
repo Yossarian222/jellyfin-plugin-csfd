@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.RegularExpressions;
@@ -12,7 +13,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.Csfd.Api;
 
 /// <summary>
-/// Používateľský účet na ČSFD: čítanie vlastných hodnotení z verejného profilu a hodnotenie filmov (0–5 hviezd)
+/// Používateľský účet na ČSFD: čítanie vlastných hodnotení z verejného profilu a hodnotenie filmov (0–5 hviezd po pol hviezdy)
 /// cez prihlásenú reláciu – ČSFD nemá API, plugin robí to isté čo prehliadač (prihlásenie cez cas.csfd.cz, klik na hviezdu).
 /// </summary>
 public sealed class CsfdAccountClient
@@ -28,12 +29,16 @@ public sealed class CsfdAccountClient
     /// ID titulu je posledný číselný segment (prvý by bol seriál).
     /// </summary>
     private static readonly Regex RowFilmRx = new(@"href=""(?:https://www\.csfd\.(?:sk|cz))?/film/(?:(?<id>\d+)[^/""]*/)+", RegexOptions.Compiled);
-    private static readonly Regex RowStarsRx = new(@"class=""stars (?:stars-(\d)|trash)", RegexOptions.Compiled);
+    /// <summary>
+    /// Triedy hviezd v riadku hodnotení: „stars stars-4“, s polhviezdou „stars stars-4 stars-half“ (= 4,5; na poradí tried
+    /// nezáleží, pol hviezdy je „stars-0 stars-half“), odpad „stars trash“.
+    /// </summary>
+    private static readonly Regex RowStarsRx = new(@"class=""stars ([^""]+)""", RegexOptions.Compiled);
     private static readonly Regex LoginFormRx = new(@"<form action=""([^""]+)""[^>]*id=""frm-loginForm""", RegexOptions.Compiled);
     private static readonly Regex FlashErrorRx = new(@"flash-message-error"">([^<]+)<", RegexOptions.Compiled);
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    private static Dictionary<int, int>? _ratings;
+    private static Dictionary<int, double>? _ratings;
     private static DateTime _ratingsAt = DateTime.MinValue;
     private static HttpClient? _session;
     private static bool _loggedIn;
@@ -54,15 +59,15 @@ public sealed class CsfdAccountClient
     private static PluginConfiguration Config => Plugin.Instance?.Configuration ?? new PluginConfiguration();
 
     /// <summary>
-    /// ČSFD ID → hviezdy (0 = odpad, 1–5) z verejného profilu nastaveného v plugine. Obsahuje aj série a epizódy
+    /// ČSFD ID → hviezdy (0 = odpad, 0,5–5) z verejného profilu nastaveného v plugine. Obsahuje aj série a epizódy
     /// (ČSFD ich v hodnoteniach vypisuje ako samostatné tituly s vlastným ID).
     /// </summary>
-    public async Task<IReadOnlyDictionary<int, int>> GetMyRatingsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyDictionary<int, double>> GetMyRatingsAsync(CancellationToken cancellationToken)
     {
         var profile = ProfileRx.Match(Config.CsfdProfileUrl ?? string.Empty);
         if (!profile.Success)
         {
-            return new Dictionary<int, int>();
+            return new Dictionary<int, double>();
         }
 
         await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -74,7 +79,7 @@ public sealed class CsfdAccountClient
                 return _ratings;
             }
 
-            var ratings = new Dictionary<int, int>();
+            var ratings = new Dictionary<int, double>();
             using var http = CsfdTvTipsClient.CreateHttpClient(asBot: true);
             for (var page = 1; page <= 200; page++)
             {
@@ -101,7 +106,7 @@ public sealed class CsfdAccountClient
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "ČSFD účet: hodnotenia sa nepodarilo načítať");
-            return _ratings ?? new Dictionary<int, int>();
+            return _ratings ?? new Dictionary<int, double>();
         }
         finally
         {
@@ -110,12 +115,13 @@ public sealed class CsfdAccountClient
     }
 
     /// <summary>
-    /// Ohodnotí titul na ČSFD (0 = odpad, 1–5 hviezd) – film, seriál, sériu aj epizódu: všetky majú stránku
+    /// Ohodnotí titul na ČSFD (0 = odpad, 0,5–5 hviezd po pol hviezdy) – film, seriál, sériu aj epizódu: všetky majú stránku
     /// /film/{id}/prehlad/ (ČSFD presmeruje na vnorenú adresu) s rovnakým formulárom hviezd. Vráti (ok, správa).
     /// </summary>
-    public async Task<(bool Ok, string Message)> RateAsync(int csfdId, int stars, CancellationToken cancellationToken)
+    public async Task<(bool Ok, string Message)> RateAsync(int csfdId, double stars, CancellationToken cancellationToken)
     {
-        stars = Math.Clamp(stars, 0, 5);
+        var rating100 = ToRating100(stars);
+        stars = rating100 / 20.0;
         await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -152,7 +158,7 @@ public sealed class CsfdAccountClient
                     continue;
                 }
 
-                if (FindStarHref(film!, stars * 20) == "#close-dropdown")
+                if (FindStarHref(film!, rating100) == "#close-dropdown")
                 {
                     // Film už má presne toto hodnotenie.
                     UpdateCache(csfdId, stars);
@@ -167,17 +173,17 @@ public sealed class CsfdAccountClient
                     new Dictionary<string, string>
                     {
                         ["_token_"] = form.Value.Token,
-                        ["_value_"] = EncodeValue(stars * 20),
+                        ["_value_"] = EncodeValue(rating100),
                         ["_do"] = "starRating-addRating-form-submit"
                     },
                     cancellationToken,
                     filmUrl).ConfigureAwait(false);
 
                 // Overenie: po uložení má zvolená hviezda odkaz „#close-dropdown“ (rovnako ako pri už ohodnotenom filme).
-                if (FindStarHref(after, stars * 20) != "#close-dropdown")
+                if (FindStarHref(after, rating100) != "#close-dropdown")
                 {
                     after = await CsfdTvTipsClient.GetPageAsync(http, $"/film/{csfdId}/prehlad/", _logger, cancellationToken).ConfigureAwait(false) ?? string.Empty;
-                    if (FindStarHref(after, stars * 20) != "#close-dropdown")
+                    if (FindStarHref(after, rating100) != "#close-dropdown")
                     {
                         _logger.LogWarning(
                             "ČSFD účet: hodnotenie {CsfdId} sa neuložilo, odpoveď: {Snippet}",
@@ -425,20 +431,41 @@ public sealed class CsfdAccountClient
             : null;
     }
 
-    internal static void ParseRatingsInto(string html, IDictionary<int, int> ratings)
+    internal static void ParseRatingsInto(string html, IDictionary<int, double> ratings)
     {
         foreach (var row in html.Split("<tr", StringSplitOptions.None))
         {
             var film = RowFilmRx.Match(row);
             var stars = RowStarsRx.Match(row);
-            if (film.Success && stars.Success)
+            if (film.Success && stars.Success && ParseStars(stars.Groups[1].Value) is { } value)
             {
-                var value = stars.Groups[1].Success ? int.Parse(stars.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
                 var ids = film.Groups["id"].Captures;
                 ratings.TryAdd(int.Parse(ids[^1].Value, CultureInfo.InvariantCulture), value);
             }
         }
     }
+
+    /// <summary>Hviezdy z tried ČSFD (0 = odpad, inak 0,5–5); null, keď triedy hodnotenie neobsahujú.</summary>
+    internal static double? ParseStars(string classes)
+    {
+        var names = classes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (names.Contains("trash"))
+        {
+            return 0;
+        }
+
+        var whole = names.FirstOrDefault(n => n.Length == 7 && n.StartsWith("stars-", StringComparison.Ordinal) && n[6] is >= '0' and <= '5');
+        var value = (whole is null ? 0 : whole[6] - '0') + (names.Contains("stars-half") ? 0.5 : 0);
+        return value is > 0 and <= 5 ? value : null;
+    }
+
+    /// <summary>Hviezdy ako hodnota ČSFD (data-rating 0–100 po 10), zaokrúhlené na pol hviezdy.</summary>
+    internal static int ToRating100(double stars)
+        => (int)Math.Round(Math.Clamp(stars, 0, 5) * 2, MidpointRounding.AwayFromZero) * 10;
+
+    /// <summary>Platný počet hviezd: 0 (odpad) až 5 po pol hviezdy.</summary>
+    internal static bool IsValidStars(double? stars)
+        => stars is >= 0 and <= 5 && double.IsInteger(stars.Value * 2);
 
     /// <summary>Kód hodnotenia ako CSFD.SimpleCrypt.encode: ROT13(base64url(JSON)), napr. 20 → „ZwN“.</summary>
     internal static string EncodeValue(int rating100)
@@ -478,12 +505,12 @@ public sealed class CsfdAccountClient
             WebUtility.HtmlDecode(token.Groups[1].Success ? token.Groups[1].Value : token.Groups[2].Value));
     }
 
-    private static void UpdateCache(int csfdId, int stars)
+    private static void UpdateCache(int csfdId, double stars)
     {
         // Nový slovník namiesto úpravy – volajúci GetMyRatingsAsync ho môžu práve serializovať.
         if (_ratings is not null)
         {
-            _ratings = new Dictionary<int, int>(_ratings) { [csfdId] = stars };
+            _ratings = new Dictionary<int, double>(_ratings) { [csfdId] = stars };
         }
     }
 
@@ -504,7 +531,7 @@ public sealed class CsfdAccountClient
         _ratingsAt = DateTime.MinValue;
     }
 
-    /// <summary>Odkaz hviezdy v bloku „Klikni a hodnoť“ (data-rating 0–100 po 20).</summary>
+    /// <summary>Odkaz hviezdy v bloku „Klikni a hodnoť“ (data-rating 0–100 po 10).</summary>
     internal static string? FindStarHref(string html, int rating)
     {
         foreach (Match a in Regex.Matches(html, @"<a [^>]*class=""star star-(\d+)[^""]*""[^>]*>"))
